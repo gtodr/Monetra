@@ -6,8 +6,12 @@
  *   server (LLM_RATE_PER_DAY, resets at 00:00 UTC). Counted only for requests that would reach the provider.
  *   The counts live in memory, so each serverless instance has its own; they keep a stray script or a stuck loop from
  *   running up costs, and the provider's spending cap is the hard limit.
+ * - Free questions: when LLM_FREE_TURNS is set, each client address gets that many questions a day on the server's key.
+ *   One question takes several model calls (tool rounds); the page sends the same turn id with all of them.
+ *   Visitors who send their own API key skip the access code, the daily total and the free questions.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { OWN_KEY_HEADER, OWN_PROVIDER_HEADER, TURN_HEADER } from '../shared/own-key.ts';
 
 export const ACCESS_HEADER = 'x-coach-access';
 
@@ -52,6 +56,44 @@ export class RateLimiter {
     this.dayCount++;
     return { ok: true };
   }
+}
+
+/** Free questions per client per UTC day. A turn id covers a bounded number of calls, so reusing one can't stretch the allowance */
+export class FreeTurns {
+  private day = '';
+  private readonly used = new Map<string, Map<string, number>>();
+
+  constructor(readonly limit: number, readonly callsPerTurn: number) {}
+
+  private turns(client: string, now: number) {
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (today !== this.day) { this.day = today; this.used.clear(); }
+    return this.used.get(client) ?? new Map<string, number>();
+  }
+  left(client: string, now: number = Date.now()): number {
+    return Math.max(0, this.limit - this.turns(client, now).size);
+  }
+  /** Whether this call fits: another call of a question already counted, or a new question while some are left */
+  allows(client: string, turn: string | null | undefined, now: number = Date.now()): boolean {
+    const calls = turn ? this.turns(client, now).get(turn) : undefined;
+    return calls != null ? calls < this.callsPerTurn : this.left(client, now) > 0;
+  }
+  /** Count one call; without a turn id every call is a question of its own */
+  use(client: string, turn: string | null | undefined, now: number = Date.now()): void {
+    const turns = this.turns(client, now), id = turn || `call ${turns.size}`;
+    turns.set(id, (turns.get(id) ?? 0) + 1);
+    this.used.delete(client);   // keep the map ordered by last use, as above
+    this.used.set(client, turns);
+    if (this.used.size > MAX_CLIENTS) this.used.delete(this.used.keys().next().value!);
+  }
+}
+
+/** What both entry points read from a request (api/coach.ts, vite-plugin.ts) */
+export function metaOf(headers: { get(name: string): string | null }, socket?: string | null) {
+  return {
+    client: clientOf(headers, socket), access: headers.get(ACCESS_HEADER), turn: headers.get(TURN_HEADER)?.slice(0, 64) || null,
+    ownKey: headers.get(OWN_KEY_HEADER), ownProvider: headers.get(OWN_PROVIDER_HEADER),
+  };
 }
 
 /** The client address: the first entry of x-forwarded-for (set by Vercel), else x-real-ip, else the socket's */

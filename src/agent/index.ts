@@ -15,7 +15,9 @@ import type { Assumptions, State, Thread } from '../legacy/types';
 import { LIMITS, type CoachStatus, type TextBlock } from '../../shared/coach-api';
 import { isToolName, parseToolInput } from '../../shared/tools';
 import { CoachApiError, callCoach, getStatus } from './api';
-import { LoopError, appendUser, runTurn, trimHistory, type Executed, type TurnResult } from './loop';
+import { openKeyDialog } from './key-dialog';
+import { OwnKeyStore } from './own-key';
+import { LoopError, appendUser, runTurn, textOnly, trimHistory, withoutThinking, type Executed, type TurnResult } from './loop';
 import { FinancialDataError } from '../legacy/data-contract';
 import { ToolError, needsInfoResult, runTool, type Card } from './tools';
 
@@ -47,7 +49,16 @@ export const Agent = (() => {
   async function init() {
     status = await getStatus();
     const pill = document.getElementById('coachPill');
-    if (pill && status.enabled) {
+    if (!pill) return;
+    if (!status.enabled) {
+      // No model, or the free questions are used up. This also runs after a key is removed, so undo the AI labels
+      const used = status.free?.left === 0;
+      const long = pill.querySelector('.pl-long'), short = pill.querySelector('.pl-short');
+      if (long) long.textContent = $t(used ? 'agent.pillUsed' : 'app.protoPill');
+      if (short) short.textContent = $t(used ? 'agent.pillUsedShort' : 'app.protoPillShort');
+      delete document.body.dataset.coach;
+      pill.dataset.tip = $t('app.protoTip');
+    } else {
       // #16: a recorded run is labelled as one, so nobody mistakes it for a live model
       const replay = status.replay === 'replay';
       const long = pill.querySelector('.pl-long'), short = pill.querySelector('.pl-short');
@@ -56,6 +67,23 @@ export const Agent = (() => {
       document.body.dataset.coach = 'ai';   // #98: the panel footer follows the coach that is on
       pill.dataset.tip = $t(replay ? 'agent.pillReplayTip' : 'agent.pillTip', { model: status.model ?? '—' });
     }
+  }
+
+  const NOTICES = { free_limit: 'noticeFree', own_key: 'noticeRejected' } as const;
+  const canFix = (why: string): why is keyof typeof NOTICES => why in NOTICES;
+  /** The settings dialog (the label in the top bar, or opened by itself when a key is needed); true when a new key is ready to use */
+  async function settings(why?: keyof typeof NOTICES): Promise<boolean> {
+    const free = status.free && !status.own ? ` ${$t('agent.key.free', { n: status.free.limit })}` : '';
+    const r = await openKeyDialog({
+      about: (document.getElementById('coachPill')?.dataset.tip ?? '') + free,
+      notice: why && $t(`agent.key.${NOTICES[why]}`),
+      canUseKey: status.replay !== 'replay',
+    });
+    // Out of free questions: ask the server again too, so later questions go straight to the rule-based coach
+    if (r !== 'closed' || why === 'free_limit') await init();
+    if (r === 'saved') U.toast($t(status.own ? 'agent.key.saved' : 'agent.key.notSaved'));
+    if (r === 'removed') U.toast($t('agent.key.removed'));
+    return r === 'saved' && !!status.own;
   }
 
   // First line of each turn: which topic the user is in (the system prompt explains [app] lines)
@@ -145,8 +173,11 @@ export const Agent = (() => {
     });
   }
 
+  /** Names one question for the server's free-question count */
+  const newTurn = () => U.uid(`turn-${Math.random().toString(36).slice(2, 10)}-`);
+
   /** Let the model answer; false means it failed and the caller falls back to the rule-based flow */
-  function ask(tid: string, text: string, reports: AttachmentReport[] = []): Promise<boolean> {
+  function ask(tid: string, text: string, reports: AttachmentReport[] = [], turn = newTurn()): Promise<boolean> {
     const requestedContext = memoryContext(Store.s), requestedOwner = Store.s.memoryOwnerId;
     return enqueue(tid, async () => {
       const t = Store.s.threads[tid];
@@ -156,19 +187,24 @@ export const Agent = (() => {
       // so follow-up questions see it in the history instead of a fresh copy on every turn
       const documents = reports;
       const ctx: TurnCtx = { assume: (t.ctx.aiAssume as Assumptions | undefined) ?? null, snap: structuredClone(Store.s) };
-      Store.set(s => { s.threads[tid].typing = true; });
-      try {
+      for (;;) try {
+        Store.set(s => { s.threads[tid].typing = true; });
         // Leave room for this turn: at most a dozen or so messages and tens of KB of tool results
-        const history = trimHistory(t.llm || [], LIMITS.messages - 16, LIMITS.bodyBytes * 0.6);
+        // The key can change between questions: another provider gets the words of the conversation only
+        const from = OwnKeyStore.get()?.provider ?? 'server', before = t.llm || [];
+        const kept = before.length && (t.ctx.llmFrom ?? 'server') !== from ? textOnly(before)
+          : status.model?.startsWith('claude') ? withoutThinking(before) : before;
+        const history = trimHistory(kept, LIMITS.messages - 16, LIMITS.bodyBytes * 0.6);
         const r = await runTurn(history, [contextLine(t), ...documents.map(report => ({ type: 'text' as const, text: attachmentContext([report]) })), { type: 'text', text }], {
           call: msgs => {
             if (!memoryCurrent(ctx.snap)) throw new ExpiredMemoryContext();
-            return callCoach(msgs);
+            return callCoach(msgs, turn);
           },
           exec: (name, input) => execute(name, input, ctx),
         }, status.maxToolRounds);
         if (r.verdict !== 'ok') console.warn(`[agent] number check: ${r.verdict}`, r.unknown);
         if (!memoryCurrent(ctx.snap)) { stoppedForRules(tid, requestedOwner); return true; }
+        Store.set(s => { s.threads[tid].ctx.llmFrom = from; });
         present(tid, r, ctx.assume, ctx.snap);
         const open = [...r.outcomes].reverse().find(o => o.open)?.open;
         if (open) { await U.wait(400); if (memoryCurrent(ctx.snap)) Coach.open(open); }
@@ -177,6 +213,8 @@ export const Agent = (() => {
         Store.set(s => { s.threads[tid].typing = false; });
         if (!memoryCurrent(ctx.snap) || e instanceof ExpiredMemoryContext) { stoppedForRules(tid, requestedOwner); return true; }
         const why = e instanceof CoachApiError ? e.reason : e instanceof LoopError ? 'loop' : 'upstream';
+        // Something the visitor can fix: offer it once, then answer the same question with their key
+        if (canFix(why) && await settings(why)) { if (memoryCurrent(ctx.snap)) continue; stoppedForRules(tid, requestedOwner); return true; }
         console.warn('[agent] falling back to the rule-based coach:', e);
         await Coach.post(tid, { role: 'note', text: documents.length ? $t('attachments.agentFailed') : $t('agent.fallback', { why: $t(`agent.why.${why}`) }) });
         return false;
@@ -200,7 +238,7 @@ export const Agent = (() => {
     return ask(tid, `[app] ${EVENTS.filled({ title })}`);
   }
 
-  async function analyzeAttachments(tid: string, text: string, reports: AttachmentReport[], submission = ''): Promise<boolean> {
+  async function analyzeAttachments(tid: string, text: string, reports: AttachmentReport[], submission = '', turn = newTurn()): Promise<boolean> {
     if (!status.enabled || status.replay === 'replay') return false;
     // Only compact extracted facts are saved. Original files and image payloads stay out of localStorage.
     Store.set(s => {
@@ -210,8 +248,8 @@ export const Agent = (() => {
       t.messages.push({ id: U.uid('m'), role: 'user', text, attachments: reports.map(r => ({ name: r.name, kind: r.kind })) });
       for (const report of reports) t.messages.push({ id: U.uid('m'), role: 'coach', card: { type: 'attachment-analysis', report } });
     });
-    return ask(tid, text, reports);
+    return ask(tid, text, reports, turn);
   }
 
-  return { init, ask, analyzeAttachments, event, resume, enabled: () => status.enabled, status: () => status };
+  return { init, settings, newTurn, ask, analyzeAttachments, event, resume, enabled: () => status.enabled, status: () => status };
 })();

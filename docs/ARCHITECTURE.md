@@ -100,6 +100,7 @@ Requests carry only `model`, `max_tokens`, `system`, `messages` and `tools`. For
 | `LLM_REPLAY`, `LLM_REPLAY_FILE` | Optional, record or replay model replies (3.10) |
 | `LLM_ACCESS_CODE` | Optional, access code for a public deployment (3.11) |
 | `LLM_RATE_PER_MIN`, `LLM_RATE_PER_DAY` | Optional, model calls per visitor per minute (default 30) and per day for the server (default 1000, resets at 00:00 UTC) |
+| `LLM_FREE_TURNS` | Optional, free questions per visitor per day on the server's key (3.11). Unset: no limit locally, 5 when deployed |
 
 ### 2.8 Net worth and assets
 
@@ -178,6 +179,8 @@ Attachments (PDF, image, text) in the composer are analyzed read-only and never 
 
 - With `LLM_ACCESS_CODE` set, requests without the code get the rule-based coach. A shared link carries it as `?access=<code>`; the page stores it and removes it from the address bar.
 - The rate limit counts only calls that reach the model. Counts are in memory, per serverless instance, so they stop scripts and runaway loops; the hard spending cap is the provider's.
+- `LLM_FREE_TURNS` limits questions per visitor address per day on the server's key; the tool calls that answer one question count once. After that the page offers the visitor's own key or the rule-based coach. The count is in memory like the rate limit, so it is approximate.
+- A visitor's own key stays in `sessionStorage` and travels in a request header. The server forwards it to a provider from a fixed list (`shared/own-key.ts`), so the request can't choose the host, and never stores or logs it. These requests skip the access code, the daily total and the free questions; the per-minute limit still applies.
 - Only fictional data is sent. Before using real data, check where the provider stores it and whether it trains on requests.
 
 ### 3.12 Observability
@@ -195,4 +198,4 @@ An MCP server exposing the read-only tools is to be explored; tool definitions a
 | The model fails or is slow | Fall back to rule-based flows; replay for demos |
 | Provider incompatibilities | Send only common fields; smoke-test before switching |
 | The model writes a wrong number | Number check today, number references as the target |
-| Abuse of the public endpoint | Access code, rate limits, spending cap |
+| Abuse of the public endpoint | Access code, free-question and rate limits, spending cap |

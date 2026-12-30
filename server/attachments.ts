@@ -40,7 +40,8 @@ notes: up to 8 short English notes about uncertain or missing data.
 Only extract amounts actually printed in the document. Never invent transactions or calculate totals. Exclude subtotal, total, tax breakdown, running-balance and duplicate summary rows from transactions. An itemized receipt should include its final paid total once, not both items and total. Unpaid invoices and credit-card amounts due use amount_due, not expenses. Credit card purchases are expenses; repayments and transfers between accounts are transfers, not income. Do not include more than 12 balances. If there are no financial facts, return kind other, complete false, empty transactions and balances, and explain in notes. If mixed currencies cannot be separated, return currency null and explain; no totals will be calculated.`;
 
 export function extractionParams(input: AttachmentInput, model: string): Anthropic.MessageCreateParamsNonStreaming {
-  return { model, max_tokens: 12_000, thinking: { type: 'disabled' }, system: EXTRACTION_PROMPT, messages: [{ role: 'user', content: input.content }] };
+  // Current Claude models reject a request to turn thinking off
+  return { model, max_tokens: 12_000, ...(!model.startsWith('claude') && { thinking: { type: 'disabled' as const } }), system: EXTRACTION_PROMPT, messages: [{ role: 'user', content: input.content }] };
 }
 export function parseExtractedReport(name: string, text: string): AttachmentReport {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');

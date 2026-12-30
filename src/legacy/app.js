@@ -11,6 +11,8 @@ import { Charts } from './charts';
 import { Room } from './room';
 import { Coach } from './coach';
 import { Panel } from './panel';
+import { Agent } from '../agent';
+import { OwnKeyStore } from '../agent/own-key';
 import { AttachmentComposer } from './attachment-composer';
 import { ViewPrefs, DEFAULT_EXPANDED } from './ui-preferences';
 import { CalcUI } from './calc-ui';
@@ -275,8 +277,10 @@ export const App = (() => {
     reset() {
       if (!confirm($t('app.resetConfirm'))) return;
       Store.clear();
+      OwnKeyStore.clear();
       location.reload();
     },
+    'coach-settings': () => Agent.settings(),
     mtab: el => showTab(el.dataset.tab),
     'attachment-pick': () => AttachmentComposer.pick(),
     'attachment-remove': el => AttachmentComposer.remove(el.dataset.id),

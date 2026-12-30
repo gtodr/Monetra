@@ -204,7 +204,7 @@ const SECTIONS: Record<HelpTopic, (s: State) => Omit<HelpSection, 'topic'>> = {
       'A demo in Canadian dollars, starting from sample numbers or the user’s own; “today” is fixed.',
       `Progress is saved only in this browser: no accounts, logins or syncing. ${q('app.reset')} (top right) clears everything.`,
       'Nothing is connected to a bank, a brokerage or CRA.',
-      'The top bar shows whether the AI coach or the rule-based coach is on; buttons and cards always follow fixed rules.',
+      'The top bar shows whether the AI coach or the rule-based coach is on; clicking it lets the user add their own API key. Buttons and cards always follow fixed rules.',
     ],
   }),
 };

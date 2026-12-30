@@ -28,7 +28,7 @@ export interface CoachReply {
   usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
 }
 
-export type CoachErrorType = 'not_configured' | 'forbidden' | 'bad_request' | 'auth' | 'rate_limited' | 'timeout' | 'upstream';
+export type CoachErrorType = 'not_configured' | 'forbidden' | 'bad_request' | 'auth' | 'own_key' | 'free_limit' | 'rate_limited' | 'timeout' | 'upstream';
 export interface CoachError { error: { type: CoachErrorType; message: string } }
 
 /** GET /api/coach: tells the page whether free text goes to the model or the rule-based flow */
@@ -41,6 +41,10 @@ export interface CoachStatus {
   replay?: 'record' | 'replay' | null;
   /** #29: 'required' when the server needs an access code and this request didn't carry the right one */
   access?: 'required' | null;
+  /** This request carried the visitor's own API key, so the model above is their provider's */
+  own?: boolean;
+  /** Free questions per visitor per day on the server's key, when limited (LLM_FREE_TURNS) */
+  free?: { limit: number; left: number };
 }
 
 export const LIMITS = {

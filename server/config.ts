@@ -20,6 +20,8 @@ export interface CoachConfig {
   ratePerMinute: number;
   /** LLM_RATE_PER_DAY: model calls per day for the whole server (default 1000) */
   ratePerDay: number;
+  /** LLM_FREE_TURNS: questions per visitor per day on the server's key; undefined: no limit. The visitor's own key isn't limited */
+  freeTurns: number | undefined;
 }
 
 import { DEFAULT_RECORDING } from './replay.ts';
@@ -31,6 +33,7 @@ export function readConfig(env: Env): CoachConfig {
   const thinking = v('LLM_THINKING')?.toLowerCase();
   const rounds = Number(v('LLM_MAX_TOOL_ROUNDS'));
   const replay = v('LLM_REPLAY')?.toLowerCase();
+  const free = Number(v('LLM_FREE_TURNS') ?? NaN);
   const int = (k: string, def: number, max: number) => { const n = Number(v(k)); return Number.isInteger(n) && n >= 1 && n <= max ? n : def; };
   return {
     baseURL: v('LLM_BASE_URL'),
@@ -43,6 +46,7 @@ export function readConfig(env: Env): CoachConfig {
     accessCode: v('LLM_ACCESS_CODE'),
     ratePerMinute: int('LLM_RATE_PER_MIN', 30, 600),
     ratePerDay: int('LLM_RATE_PER_DAY', 1000, 100_000),
+    freeTurns: Number.isInteger(free) && free >= 0 ? free : undefined,
   };
 }
 

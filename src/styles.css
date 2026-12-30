@@ -95,7 +95,7 @@ b, strong { font-weight: 600; }
 .pill { font-size: var(--fs-sm); padding: 6px 10px; border-radius: var(--r-pill); background: transparent; border: 1px solid transparent; color: var(--ink-3); white-space: nowrap; }
 .pill-muted { background: transparent; }
 /* #98: the mode pill keeps a short label on narrow screens; the footer matches the coach that is on */
-.pill-mode { font-family: inherit; cursor: help; }
+.pill-mode { font-family: inherit; cursor: pointer; }
 .pill-mode:hover { background: var(--sunk); color: var(--ink); }
 .pill-mode .pl-short { display: none; }
 .foot-ai { display: none; }
@@ -615,6 +615,8 @@ input[type=range] { accent-color: var(--coach); width: 100%; }
 .dlg input:not([type=checkbox]), .dlg select { border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 10px 12px; }
 .dlg .chk { flex-direction: row; }
 .dlg-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.key-dlg a { color: var(--coach); }
+.key-dlg .dlg-a { flex-wrap: wrap; }
 .dlg-note { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); max-width: 340px; }
 
 /* ---------- English fonts and widths for longer labels ---------- */

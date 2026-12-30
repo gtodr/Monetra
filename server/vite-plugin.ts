@@ -6,7 +6,7 @@ import type { Connect, Plugin } from 'vite';
 import { ATTACHMENT_LIMITS } from '../shared/attachments.ts';
 import { handleCoach } from './coach.ts';
 import { readConfig } from './config.ts';
-import { ACCESS_HEADER, clientOf } from './guard.ts';
+import { metaOf } from './guard.ts';
 
 // Read the request body; stop past the limit and let handleCoach reject it by size
 function readBody(req: IncomingMessage): Promise<string> {
@@ -28,7 +28,7 @@ export function coachApi(env: Record<string, string>): Plugin {
     (async () => {
       const body = req.method === 'POST' ? await readBody(req) : undefined;
       const header = (name: string) => { const h = req.headers[name]; return (Array.isArray(h) ? h[0] : h) ?? null; };
-      const meta = { client: clientOf({ get: header }, req.socket.remoteAddress), access: header(ACCESS_HEADER) };
+      const meta = metaOf({ get: header }, req.socket.remoteAddress);
       const r = await handleCoach(req.method ?? 'GET', body, config, undefined, meta);
       res.statusCode = r.status;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

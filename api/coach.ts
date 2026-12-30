@@ -3,12 +3,14 @@
  */
 import { handleCoach } from '../server/coach.ts';
 import { readConfig } from '../server/config.ts';
-import { ACCESS_HEADER, clientOf } from '../server/guard.ts';
+import { metaOf } from '../server/guard.ts';
+
+// A public deployment limits free questions unless it says otherwise; locally there is no limit
+const env = { LLM_FREE_TURNS: '5', ...process.env };
 
 async function handle(request: Request): Promise<Response> {
   const body = request.method === 'POST' ? await request.text() : undefined;
-  const meta = { client: clientOf(request.headers), access: request.headers.get(ACCESS_HEADER) };
-  const r = await handleCoach(request.method, body, readConfig(process.env), undefined, meta);
+  const r = await handleCoach(request.method, body, readConfig(env), undefined, metaOf(request.headers));
   return Response.json(r.body, { status: r.status });
 }
 

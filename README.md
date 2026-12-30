@@ -15,7 +15,7 @@ npm run dev
 
 Then open <http://127.0.0.1:5173>.
 
-To turn on the AI coach, copy `.env.example` to `.env.local`, fill in one provider (DeepSeek, Qwen or Claude) and restart `npm run dev`. The key is only used by the local `/api/coach` endpoint and never reaches the browser. Without it, the rule-based coach answers everything.
+To turn on the AI coach, copy `.env.example` to `.env.local`, fill in one provider (DeepSeek, Qwen or Claude) and restart `npm run dev`. The key is only used by the local `/api/coach` endpoint and never reaches the browser. Without it, the rule-based coach answers everything, unless a visitor adds their own DeepSeek or Claude key from the coach label in the top bar.
 
 | Command | What it does |
 |---|---|

@@ -1,5 +1,7 @@
 import { ATTACHMENT_LIMITS, type AttachmentInput, type AttachmentReply } from '../../shared/attachments';
 /* Monetra — the browser's calls to /api/coach */
+import { TURN_HEADER } from '../../shared/own-key';
+import { ownKeyHeaders } from './own-key';
 import type { CoachError, CoachErrorType, CoachMessage, CoachReply, CoachStatus } from '../../shared/coach-api';
 
 export type FailReason = CoachErrorType | 'network' | 'loop';
@@ -27,13 +29,16 @@ function accessCode(): string | null {
     return null;
   }
 }
-const accessHeaders = (): Record<string, string> => { const c = accessCode(); return c ? { [ACCESS_HEADER]: c } : {}; };
+const requestHeaders = (turn?: string): Record<string, string> => {
+  const c = accessCode();
+  return { ...(c && { [ACCESS_HEADER]: c }), ...ownKeyHeaders(), ...(turn && { [TURN_HEADER]: turn }) };
+};
 const OFF: CoachStatus = { enabled: false, model: null, maxToolRounds: 6 };
 
 /** Asked once when the page opens: a missing endpoint or key both count as "off" */
 export async function getStatus(): Promise<CoachStatus> {
   try {
-    const r = await fetch(ENDPOINT, { headers: accessHeaders(), signal: AbortSignal.timeout(5_000) });
+    const r = await fetch(ENDPOINT, { headers: requestHeaders(), signal: AbortSignal.timeout(5_000) });
     if (!r.ok) return OFF;
     const s = await r.json() as CoachStatus;
     return { ...OFF, ...s };
@@ -43,12 +48,12 @@ export async function getStatus(): Promise<CoachStatus> {
 }
 
 /** Send one turn. The server times out at 45 seconds, so wait a little longer here */
-export async function callCoach(messages: CoachMessage[], timeoutMs = 60_000): Promise<CoachReply> {
+export async function callCoach(messages: CoachMessage[], turn?: string, timeoutMs = 60_000): Promise<CoachReply> {
   let r: Response;
   try {
     r = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...accessHeaders() },
+      headers: { 'Content-Type': 'application/json', ...requestHeaders(turn) },
       body: JSON.stringify({ messages }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -65,12 +70,12 @@ export async function callCoach(messages: CoachMessage[], timeoutMs = 60_000): P
 }
 
 /** Files are sent only when the user submits the composer, through the same authenticated API. */
-export async function extractAttachment(input: AttachmentInput): Promise<AttachmentReply> {
+export async function extractAttachment(input: AttachmentInput, turn?: string): Promise<AttachmentReply> {
   const body = JSON.stringify(input);
   if (new TextEncoder().encode(body).length > ATTACHMENT_LIMITS.bodyBytes) throw new CoachApiError('bad_request', 'This document is too large to analyze. Try fewer pages or a smaller image.');
   let r: Response;
   try {
-    r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json', ...accessHeaders() }, body, signal: AbortSignal.timeout(65_000) });
+    r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json', ...requestHeaders(turn) }, body, signal: AbortSignal.timeout(65_000) });
   } catch { throw new CoachApiError('network', 'The document could not reach the AI coach. Please try again.'); }
   const result = await r.json().catch(() => null) as AttachmentReply | CoachError | null;
   if (!r.ok || !result || 'error' in result || !('report' in result)) {
