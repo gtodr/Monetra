@@ -11,7 +11,8 @@ import { isConfigured, type CoachConfig } from './config.ts';
 import { SYSTEM_PROMPT } from './prompt.ts';
 import { Player, Recorder, readRecording } from './replay.ts';
 import { RequestError, cleanReply, parseCoachRequest } from './validate.ts';
-import { FreeTurns, RateLimiter, accessOk } from './guard.ts';
+import { accessOk } from './guard.ts';
+import { Usage, UsageError } from './usage.ts';
 import { OWN_PROVIDERS, parseOwnKey } from '../shared/own-key.ts';
 
 const MAX_TOKENS = 8192;        // answers are short, but some models count thinking here too, so leave room
@@ -66,28 +67,15 @@ const fail = (status: number, type: CoachErrorType, message: string): CoachRespo
 /** Who is asking (#29): the client address for the limits, the access code, the question's id and the visitor's own key */
 export interface RequestMeta { client?: string; access?: string | null; now?: number; turn?: string | null; ownKey?: string | null; ownProvider?: string | null }
 
-// One limiter per limit setting for the life of the server instance (#29)
-let limiter: RateLimiter | null = null;
-function getLimiter(c: CoachConfig) {
-  if (limiter?.perMinute !== c.ratePerMinute || limiter?.perDay !== c.ratePerDay) limiter = new RateLimiter(c.ratePerMinute, c.ratePerDay);
-  return limiter;
-}
-// Calls on visitors' own keys are only slowed down per minute; they don't use up the server's day
-let ownLimiter: RateLimiter | null = null;
-function getOwnLimiter(c: CoachConfig) {
-  if (ownLimiter?.perMinute !== c.ratePerMinute) ownLimiter = new RateLimiter(c.ratePerMinute, Infinity);
-  return ownLimiter;
-}
-let freeTurns: FreeTurns | null = null;
-function getFree(c: CoachConfig): FreeTurns | null {
-  if (c.freeTurns == null) return null;
-  // One question: the tool rounds, the last answer, a rewrite with its own tool calls, and up to three attached files
-  const calls = c.maxToolRounds + 6;
-  if (freeTurns?.limit !== c.freeTurns || freeTurns.callsPerTurn !== calls) freeTurns = new FreeTurns(c.freeTurns, calls);
-  return freeTurns;
+// One set of counts per settings for the life of the server instance; with Redis the instance itself remembers nothing
+let usage: { key: string; u: Usage } | null = null;
+function getUsage(c: CoachConfig): Usage {
+  const key = JSON.stringify([c.redis, c.ratePerMinute, c.ratePerDay, c.freeTurns, c.freeSite]);
+  if (usage?.key !== key) usage = { key, u: new Usage(c) };
+  return usage.u;
 }
 /** Tests start each case with fresh counts */
-export function resetLimits() { limiter = null; ownLimiter = null; freeTurns = null; }
+export function resetLimits() { usage = null; }
 
 // Specific errors first, then general ones; messages returned to the page never contain the key
 function upstreamError(e: unknown, ownKey?: string): CoachResponse {
@@ -112,7 +100,7 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
   if (meta.ownKey && !server.replay && !own && method === 'POST') return fail(400, 'own_key', 'This doesn’t look like an API key for a supported provider');
   const c: CoachConfig = own ? { ...server, baseURL: OWN_PROVIDERS[own.provider].baseURL, model: OWN_PROVIDERS[own.provider].model, apiKey: own.key, thinking: undefined } : server;
   const allowed = !!own || accessOk(c.accessCode, meta.access);
-  const free = !own && meta.client ? getFree(c) : null;
+  const free = !own && !!meta.client && (c.freeTurns ?? c.freeSite) != null;
   if (method === 'GET') {
     // #29: without the access code the page uses the rule-based coach, and nothing about the model is shown
     if (!allowed) return { status: 200, body: { enabled: false, model: null, maxToolRounds: c.maxToolRounds, replay: null, access: 'required' } };
@@ -123,8 +111,15 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
     }
     if (own) return { status: 200, body: { enabled: true, model: c.model ?? null, maxToolRounds: c.maxToolRounds, replay: null, own: true } };
     if (free && isConfigured(c)) {
-      const left = free.left(meta.client!, meta.now);
-      return { status: 200, body: { enabled: left > 0, model: c.model ?? null, maxToolRounds: c.maxToolRounds, replay: c.replay ?? null, free: { limit: free.limit, left } } };
+      const rest = { model: c.model ?? null, maxToolRounds: c.maxToolRounds, replay: c.replay ?? null };
+      try {
+        const left = await getUsage(c).left(meta.client!, meta.now);
+        return { status: 200, body: { ...rest, enabled: left > 0, free: { limit: c.freeTurns ?? c.freeSite!, left } } };
+      } catch (e) {
+        if (!(e instanceof UsageError)) throw e;
+        console.warn(`[coach] usage counts unavailable, AI off: ${e.message}`);
+        return { status: 200, body: { ...rest, enabled: false } };
+      }
     }
     return { status: 200, body: { enabled: isConfigured(c), model: isConfigured(c) ? c.model ?? null : null, maxToolRounds: c.maxToolRounds, replay: c.replay ?? null } };
   }
@@ -151,18 +146,24 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
 
   // #29: count only requests that would reach the provider; a replay costs nothing. Both entry points (api/coach.ts,
   // vite-plugin.ts) always say who the client is; direct calls without one (tests, evaluation) aren't counted.
-  if (free && !free.allows(meta.client!, meta.turn, meta.now)) {
-    return fail(429, 'free_limit', 'The free AI questions for today are used up. Add your own API key to keep going.');
+  if (meta.client) {
+    // One question: the tool rounds, the last answer, a rewrite with its own tool calls, and up to three attached files
+    const taken = await getUsage(c).take(meta.client, { own: !!own, turn: meta.turn, callsPerTurn: c.maxToolRounds + 6 }, meta.now).catch(e => {
+      if (e instanceof UsageError) return e;
+      throw e;
+    });
+    if (taken instanceof UsageError) {
+      // Without counts, calls on the server's key would be unlimited: refuse them. A visitor's own key costs the server nothing
+      console.warn(`[coach] usage counts unavailable: ${taken.message}`);
+      if (!own) return fail(503, 'upstream', 'The AI coach is unavailable right now; the rule-based coach still works');
+    } else if ('reason' in taken) {
+      console.warn(`[coach] limited (${taken.reason})`);
+      if (taken.reason === 'free_limit') return fail(429, 'free_limit', 'The free AI questions for today are used up. Add your own API key to keep going.');
+      return fail(429, 'rate_limited', !('retryAfter' in taken) || taken.reason === 'day'
+        ? 'The AI coach has reached today’s limit; the rule-based coach still works'
+        : `Too many requests; try again in ${taken.retryAfter} seconds`);
+    }
   }
-  const lim = meta.client ? (own ? getOwnLimiter(c) : getLimiter(c)).take(meta.client, meta.now) : null;
-  if (lim && 'scope' in lim) {
-    console.warn(`[coach] rate limited (${lim.scope}), retry in ${lim.retryAfter}s`);
-    return fail(429, 'rate_limited', lim.scope === 'day'
-      ? 'The AI coach has reached today’s limit; the rule-based coach still works'
-      : `Too many requests; try again in ${lim.retryAfter} seconds`);
-  }
-
-  free?.use(meta.client!, meta.turn, meta.now);
 
   const t0 = Date.now();
   try {

@@ -6,7 +6,7 @@ import { readConfig } from '../server/config.ts';
 import { metaOf } from '../server/guard.ts';
 
 // A public deployment limits free questions unless it says otherwise; locally there is no limit
-const env = { LLM_FREE_TURNS: '5', ...process.env };
+const env = { LLM_FREE_TURNS: '5', LLM_FREE_SITE_PER_DAY: '100', ...process.env };
 
 async function handle(request: Request): Promise<Response> {
   const body = request.method === 'POST' ? await request.text() : undefined;

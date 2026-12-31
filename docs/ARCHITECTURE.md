@@ -101,6 +101,8 @@ Requests carry only `model`, `max_tokens`, `system`, `messages` and `tools`. For
 | `LLM_ACCESS_CODE` | Optional, access code for a public deployment (3.11) |
 | `LLM_RATE_PER_MIN`, `LLM_RATE_PER_DAY` | Optional, model calls per visitor per minute (default 30) and per day for the server (default 1000, resets at 00:00 UTC) |
 | `LLM_FREE_TURNS` | Optional, free questions per visitor per day on the server's key (3.11). Unset: no limit locally, 5 when deployed |
+| `LLM_FREE_SITE_PER_DAY` | Optional, free questions per day for all visitors together. Unset: no limit locally, 100 when deployed |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Optional, Upstash Redis for the counts (set by Vercel's integration). Unset: counts in memory |
 
 ### 2.8 Net worth and assets
 
@@ -178,8 +180,8 @@ Attachments (PDF, image, text) in the composer are analyzed read-only and never 
 ### 3.11 Deployment and security
 
 - With `LLM_ACCESS_CODE` set, requests without the code get the rule-based coach. A shared link carries it as `?access=<code>`; the page stores it and removes it from the address bar.
-- The rate limit counts only calls that reach the model. Counts are in memory, per serverless instance, so they stop scripts and runaway loops; the hard spending cap is the provider's.
-- `LLM_FREE_TURNS` limits questions per visitor address per day on the server's key; the tool calls that answer one question count once. After that the page offers the visitor's own key or the rule-based coach. The count is in memory like the rate limit, so it is approximate.
+- Usage is counted in `server/usage.ts`: calls per visitor per minute, calls per day for the server, free questions per visitor per day (`LLM_FREE_TURNS`) and for the whole site (`LLM_FREE_SITE_PER_DAY`). The tool calls that answer one question count as one question. The provider's prepaid balance stays the final spending cap.
+- Counts live in Redis when it is configured, so they survive restarts and every serverless instance shares them. Each limit is taken by an atomic increment, visitors are stored under a keyed hash, and keys expire within two days. If Redis can't be used, calls on the server's key are refused and the page uses the rule-based coach.
 - A visitor's own key stays in `sessionStorage` and travels in a request header. The server forwards it to a provider from a fixed list (`shared/own-key.ts`), so the request can't choose the host, and never stores or logs it. These requests skip the access code, the daily total and the free questions; the per-minute limit still applies.
 - Only fictional data is sent. Before using real data, check where the provider stores it and whether it trains on requests.
 

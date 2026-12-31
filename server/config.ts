@@ -22,6 +22,10 @@ export interface CoachConfig {
   ratePerDay: number;
   /** LLM_FREE_TURNS: questions per visitor per day on the server's key; undefined: no limit. The visitor's own key isn't limited */
   freeTurns: number | undefined;
+  /** LLM_FREE_SITE_PER_DAY: free questions per day for all visitors together; undefined: no limit */
+  freeSite: number | undefined;
+  /** KV_REST_API_URL, KV_REST_API_TOKEN: Redis for the usage counts (server/usage.ts); undefined: counts in memory */
+  redis: { url: string; token: string } | undefined;
 }
 
 import { DEFAULT_RECORDING } from './replay.ts';
@@ -33,7 +37,8 @@ export function readConfig(env: Env): CoachConfig {
   const thinking = v('LLM_THINKING')?.toLowerCase();
   const rounds = Number(v('LLM_MAX_TOOL_ROUNDS'));
   const replay = v('LLM_REPLAY')?.toLowerCase();
-  const free = Number(v('LLM_FREE_TURNS') ?? NaN);
+  const count = (k: string) => { const n = Number(v(k) ?? NaN); return Number.isInteger(n) && n >= 0 ? n : undefined; };
+  const url = v('KV_REST_API_URL'), token = v('KV_REST_API_TOKEN');
   const int = (k: string, def: number, max: number) => { const n = Number(v(k)); return Number.isInteger(n) && n >= 1 && n <= max ? n : def; };
   return {
     baseURL: v('LLM_BASE_URL'),
@@ -46,7 +51,9 @@ export function readConfig(env: Env): CoachConfig {
     accessCode: v('LLM_ACCESS_CODE'),
     ratePerMinute: int('LLM_RATE_PER_MIN', 30, 600),
     ratePerDay: int('LLM_RATE_PER_DAY', 1000, 100_000),
-    freeTurns: Number.isInteger(free) && free >= 0 ? free : undefined,
+    freeTurns: count('LLM_FREE_TURNS'),
+    freeSite: count('LLM_FREE_SITE_PER_DAY'),
+    redis: url && token ? { url, token } : undefined,
   };
 }
 
