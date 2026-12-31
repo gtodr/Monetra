@@ -3,6 +3,9 @@
  * The system prompt and tool definitions are fixed on the server; the frontend sends only the conversation.
  */
 
+/** One id per question, so the tool calls that answer it count as one free question */
+export const TURN_HEADER = 'x-coach-turn';
+
 export interface TextBlock { type: 'text'; text: string }
 export interface ToolUseBlock { type: 'tool_use'; id: string; name: string; input: unknown }
 /** DeepSeek ignores is_error, so errors are also written into the content text */
@@ -28,7 +31,7 @@ export interface CoachReply {
   usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
 }
 
-export type CoachErrorType = 'not_configured' | 'forbidden' | 'bad_request' | 'auth' | 'rate_limited' | 'timeout' | 'upstream';
+export type CoachErrorType = 'not_configured' | 'forbidden' | 'bad_request' | 'auth' | 'own_key' | 'free_limit' | 'rate_limited' | 'timeout' | 'upstream';
 export interface CoachError { error: { type: CoachErrorType; message: string } }
 
 /** GET /api/coach: tells the page whether free text goes to the model or the rule-based flow */
@@ -41,6 +44,10 @@ export interface CoachStatus {
   replay?: 'record' | 'replay' | null;
   /** #29: 'required' when the server needs an access code and this request didn't carry the right one */
   access?: 'required' | null;
+  /** The visitor connected their own OpenRouter account, so the model above runs on it */
+  own?: boolean;
+  /** Free questions per visitor per day on the server's key, when limited (LLM_FREE_TURNS) */
+  free?: { limit: number; left: number };
 }
 
 export const LIMITS = {

@@ -100,6 +100,10 @@ Requests carry only `model`, `max_tokens`, `system`, `messages` and `tools`. For
 | `LLM_REPLAY`, `LLM_REPLAY_FILE` | Optional, record or replay model replies (3.10) |
 | `LLM_ACCESS_CODE` | Optional, access code for a public deployment (3.11) |
 | `LLM_RATE_PER_MIN`, `LLM_RATE_PER_DAY` | Optional, model calls per visitor per minute (default 30) and per day for the server (default 1000, resets at 00:00 UTC) |
+| `LLM_FREE_TURNS` | Optional, free questions per visitor per day on the server's key (3.11). Unset: no limit locally, 5 when deployed |
+| `LLM_FREE_SITE_PER_DAY` | Optional, free questions per day for all visitors together. Unset: no limit locally, 100 when deployed |
+| `COACH_SECRET` | Optional, a long random value that encrypts the cookie of a connected OpenRouter account. Unset: derived from `LLM_API_KEY`, so changing that key disconnects visitors |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Optional, Upstash Redis for the counts (set by Vercel's integration). Unset: counts in memory |
 
 ### 2.8 Net worth and assets
 
@@ -177,7 +181,10 @@ Attachments (PDF, image, text) in the composer are analyzed read-only and never 
 ### 3.11 Deployment and security
 
 - With `LLM_ACCESS_CODE` set, requests without the code get the rule-based coach. A shared link carries it as `?access=<code>`; the page stores it and removes it from the address bar.
-- The rate limit counts only calls that reach the model. Counts are in memory, per serverless instance, so they stop scripts and runaway loops; the hard spending cap is the provider's.
+- Usage is counted in `server/usage.ts`: calls per visitor per minute, calls per day for the server, free questions per visitor per day (`LLM_FREE_TURNS`) and for the whole site (`LLM_FREE_SITE_PER_DAY`). The tool calls that answer one question count as one question. The provider's prepaid balance stays the final spending cap.
+- Counts live in Redis when it is configured, so they survive restarts and every serverless instance shares them. Each limit is taken by an atomic increment, visitors are stored under a keyed hash, and keys expire within two days. If Redis can't be used, calls on the server's key are refused and the page uses the rule-based coach.
+- Visitors can connect their own OpenRouter account (`server/connect.ts`, OAuth with PKCE). The key OpenRouter issues is kept in an HttpOnly, SameSite=Strict cookie, encrypted with a secret only the server has, for up to 7 days: page scripts can't read it, and the server doesn't store or log it. The host and model are fixed on the server. These requests skip the access code, the daily total and the free questions; the per-minute limit still applies.
+- `vercel.json` sets a content security policy: only the app's own scripts run, the page talks only to its own server, and it can't be framed. Inline styles are allowed on attributes only, which the charts use. `npm run preview` sends the same headers.
 - Only fictional data is sent. Before using real data, check where the provider stores it and whether it trains on requests.
 
 ### 3.12 Observability
@@ -195,4 +202,4 @@ An MCP server exposing the read-only tools is to be explored; tool definitions a
 | The model fails or is slow | Fall back to rule-based flows; replay for demos |
 | Provider incompatibilities | Send only common fields; smoke-test before switching |
 | The model writes a wrong number | Number check today, number references as the target |
-| Abuse of the public endpoint | Access code, rate limits, spending cap |
+| Abuse of the public endpoint | Access code, free-question and rate limits, spending cap |

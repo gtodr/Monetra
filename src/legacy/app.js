@@ -11,6 +11,8 @@ import { Charts } from './charts';
 import { Room } from './room';
 import { Coach } from './coach';
 import { Panel } from './panel';
+import { Agent } from '../agent';
+import { disconnect } from '../agent/connect';
 import { AttachmentComposer } from './attachment-composer';
 import { ViewPrefs, DEFAULT_EXPANDED } from './ui-preferences';
 import { CalcUI } from './calc-ui';
@@ -272,11 +274,13 @@ export const App = (() => {
     if (ROOM_OPEN[id]) return runAction('open_matter', { kind: ROOM_OPEN[id] }, 'room');
   }
   const actions = {
-    reset() {
+    async reset() {
       if (!confirm($t('app.resetConfirm'))) return;
       Store.clear();
+      await disconnect();
       location.reload();
     },
+    'coach-settings': () => Agent.settings(),
     mtab: el => showTab(el.dataset.tab),
     'attachment-pick': () => AttachmentComposer.pick(),
     'attachment-remove': el => AttachmentComposer.remove(el.dataset.id),

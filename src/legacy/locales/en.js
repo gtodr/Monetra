@@ -88,7 +88,6 @@ export const en = (() => {
       skipsAria: 'Skip links', skipChat: 'Skip to the conversation', skipPlan: 'Skip to your plan and tasks',
       protoTip: 'An interactive prototype with fictional data: the calculations and points are real, but the coach’s replies are rule-based — no real AI, bank or CRA connection.',
       pointsTip: 'Points only decorate your room and can’t be exchanged for cash',
-      langTip: 'Switching language reloads the page; each language keeps its own demo progress',
       taskDropped: '{name} was removed from your purchases, so this task is closed. Add it back and confirm a plan to get new tasks.',
       reset: 'Reset demo',
       resetConfirm: 'Reset the demo? All conversations, plans, reminders and points will be cleared.',
@@ -147,7 +146,7 @@ export const en = (() => {
       sharing: 'Files are sent to the AI coach when you press Send.', ready: 'Ready to analyze', read: 'Read successfully',
       remove: 'Remove {name}', reading: 'Reading document {n} of {total}…', analyzing: 'Analyzing your finances…',
       defaultQuestion: 'Analyze these documents. Summarize money coming in and going out, the main spending categories, and any financial concerns. Ask me for missing context before suggesting a budget.',
-      offline: 'AI document analysis is unavailable right now. Your files are still here; please try again when the coach is connected.',
+      offline: 'AI document analysis is unavailable right now. Your files are still here; try again when the AI coach is on, or connect OpenRouter from the coach label in the top bar.',
       failed: 'The documents could not be analyzed. Your files are still attached so you can try again.',
       agentFailed: 'The documents were read, but the coach could not finish the analysis. Please try again; your financial profile has not changed.',
       tooMany: 'Attach up to 3 files at a time.', tooLarge: 'Each file must be 10 MB or smaller.',
@@ -1572,6 +1571,22 @@ export const en = (() => {
       pill: 'Fictional data · AI coach · Not investment advice',
       pillShort: 'Demo · AI',
       pillTip: p => `What you type goes to a language model (${p.model}). It reads and runs the app’s calculator through tools, and every amount in its replies is checked against the calculator before you see it. Buttons and cards follow fixed rules. No bank or CRA connection.`,
+      pillUsed: 'Free AI used up · Connect',
+      pillUsedShort: 'Connect AI',   // longer text covers the logo on phones; #freeUsed gives the reason
+      freeUsed: 'Today’s free AI questions are used up, so the rule-based coach is answering.',
+      // The visitor's own OpenRouter account (src/agent/settings-dialog.ts)
+      key: {
+        title: 'AI coach settings', connect: 'Connect OpenRouter', reconnect: 'Connect again', disconnect: 'Disconnect', close: 'Close', rules: 'Use the rule-based coach',
+        free: p => `Without an account of your own, you get ${pl(p.n, 'free AI question')} a day.`,
+        how: 'Connect your OpenRouter account to ask as much as you like. You sign in on OpenRouter’s site, where you can set a spending limit, and it bills your account for each question.',
+        connected: 'Your OpenRouter account is connected, and it is billed for each question.',
+        privacy: 'This app never sees your password. The access key OpenRouter issues is kept encrypted in a browser cookie that scripts can’t read; the server uses it for each question and doesn’t store or log it. It expires after 7 days. If you have files attached, add them again when you come back.',
+        noticeFree: 'Today’s free AI questions are used up. Connect your OpenRouter account to keep going, or continue with the rule-based coach.',
+        noticeRejected: 'OpenRouter refused the request: the access key was revoked, or your credit or its spending limit is used up. Check your OpenRouter account or connect again.',
+        cantStart: 'Connecting isn’t available right now. Please try again later.',
+        ok: 'OpenRouter is connected. The AI coach will use it for your questions.', declined: 'OpenRouter wasn’t connected.', failed: 'Connecting OpenRouter didn’t work. Please try again.',
+        disconnected: 'OpenRouter is disconnected. You can also delete the access key in your OpenRouter settings.', notDisconnected: 'Disconnecting didn’t work. Please try again.',
+      },
       tag: 'AI',
       tagTip: 'Written by a language model. Every amount in it was checked against the calculator.',
       // #16: replies played back from a recorded run
@@ -1584,7 +1599,7 @@ export const en = (() => {
       rulesChangedDuring: 'Your rules changed while I was answering, so I stopped. Ask again and I’ll use your current rules.',
       changedDuring: 'Your numbers changed while I was answering, so the result above uses the earlier ones and can’t be confirmed. Ask again and I’ll work it out with the latest.',
       why: {
-        not_configured: 'it isn’t set up', forbidden: 'the access code is missing or wrong', auth: 'the API key was rejected', rate_limited: 'too many requests',
+        not_configured: 'it isn’t set up', forbidden: 'the access code is missing or wrong', auth: 'the API key was rejected', own_key: 'OpenRouter refused your account’s key, or it has no credit left', free_limit: 'today’s free AI questions are used up', rate_limited: 'too many requests',
         timeout: 'it took too long', upstream: 'the model service had a problem', bad_request: 'the request was rejected',
         network: 'no connection', loop: 'it took too many steps',
       },

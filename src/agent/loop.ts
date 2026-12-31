@@ -62,6 +62,27 @@ export function trimHistory(messages: CoachMessage[], maxMessages: number, maxCh
   return out;
 }
 
+/** Leave out the thinking of earlier turns: Claude ties it to the exact history it came from, which trimming changes */
+export function withoutThinking(messages: CoachMessage[]): CoachMessage[] {
+  return messages.map(m => {
+    if (m.role === 'user') return m;
+    const content = m.content.filter(b => b.type !== 'thinking' && b.type !== 'redacted_thinking');
+    return { role: 'assistant', content: content.length ? content : [{ type: 'text', text: '(no reply)' }] };
+  });
+}
+
+/** Keep only what was said, for handing a conversation to another provider: thinking and tool calls belong to the one that wrote them */
+export function textOnly(messages: CoachMessage[]): CoachMessage[] {
+  const out: CoachMessage[] = [];
+  for (const m of messages) {
+    const content = m.content.filter(b => b.type === 'text'), last = out[out.length - 1];
+    if (!content.length) continue;
+    if (last?.role === m.role) last.content = [...last.content, ...content] as typeof last.content;
+    else out.push({ role: m.role, content } as CoachMessage);
+  }
+  return out;
+}
+
 const textOf = (r: CoachReply) => r.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('\n\n').trim();
 
 export async function runTurn(history: CoachMessage[], user: UserBlock[], deps: LoopDeps, maxRounds = 6): Promise<TurnResult> {

@@ -1,6 +1,6 @@
 import { ATTACHMENT_LIMITS } from '../../shared/attachments';
 import { validateFile, prepareAttachment, type PendingAttachment } from '../agent/attachments';
-import { extractAttachment } from '../agent/api';
+import { CoachApiError, extractAttachment } from '../agent/api';
 import { Agent } from '../agent';
 import { U } from './util';
 import { $t } from './i18n';
@@ -50,19 +50,21 @@ export const AttachmentComposer = (() => {
       message = $t('attachments.offline'); failed = true; render(active); return false;
     }
     busy = true; failed = false;
-    const items = list(tid);
+    const items = list(tid), turn = Agent.newTurn();   // reading the files and answering is one question
     try {
       for (const [i, item] of items.entries()) {
         message = $t('attachments.reading', { n: i + 1, total: items.length }); render(active);
-        if (!item.report) item.report = (await extractAttachment(await prepareAttachment(item.file))).report;
+        if (!item.report) item.report = (await extractAttachment(await prepareAttachment(item.file), turn)).report;
       }
       message = $t('attachments.analyzing'); render(active);
-      const ok = await Agent.analyzeAttachments(tid, text.trim() || $t('attachments.defaultQuestion'), items.map(i => i.report), items.map(i => i.id).join('|'));
+      const ok = await Agent.analyzeAttachments(tid, text.trim() || $t('attachments.defaultQuestion'), items.map(i => i.report), items.map(i => i.id).join('|'), turn);
       if (!ok) throw new Error($t('attachments.agentFailed'));
       for (const item of items) if (item.preview) URL.revokeObjectURL(item.preview);
       drafts.delete(tid); message = ''; return true;
     } catch (e) {
-      message = e instanceof Error ? e.message : $t('attachments.failed'); failed = true; return false;
+      message = e instanceof Error ? e.message : $t('attachments.failed'); failed = true;
+      if (e instanceof CoachApiError && (e.reason === 'free_limit' || e.reason === 'own_key')) await Agent.settings(e.reason, text);
+      return false;
     } finally { busy = false; render(active); }
   }
   function init() {

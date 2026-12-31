@@ -3,7 +3,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleCoach, resetLimits, type CreateMessage } from '../server/coach';
 import { readConfig } from '../server/config';
-import { RateLimiter, accessOk, clientOf } from '../server/guard';
+import { accessOk, clientOf } from '../server/guard';
+import { Usage } from '../server/usage';
 import { getStatus, callCoach } from '../src/agent/api';
 
 const base = { LLM_API_KEY: 'test-key', LLM_MODEL: 'deepseek-flash' };
@@ -49,20 +50,22 @@ describe('access code', () => {
 });
 
 describe('rate limit', () => {
-  it('per client per minute, then free again once the minute has passed', () => {
-    const l = new RateLimiter(2, 100), t = Date.parse('2026-11-04T12:00:00Z');
-    expect(l.take('a', t).ok).toBe(true);
-    expect(l.take('a', t + 1000).ok).toBe(true);
-    expect(l.take('a', t + 2000)).toEqual({ ok: false, scope: 'client', retryAfter: 58 });
-    expect(l.take('b', t + 2000).ok).toBe(true);
-    expect(l.take('a', t + 60_001).ok).toBe(true);
+  const take = (u: Usage, client: string, now: number) => u.take(client, { own: false, callsPerTurn: 1 }, now);
+
+  it('per client per clock minute, then free again', async () => {
+    const u = new Usage(readConfig({ LLM_RATE_PER_MIN: '2' })), t = Date.parse('2026-11-04T12:00:00Z');
+    expect((await take(u, 'a', t)).ok).toBe(true);
+    expect((await take(u, 'a', t + 1000)).ok).toBe(true);
+    expect(await take(u, 'a', t + 2000)).toEqual({ ok: false, reason: 'minute', retryAfter: 58 });
+    expect((await take(u, 'b', t + 2000)).ok).toBe(true);
+    expect((await take(u, 'a', t + 60_000)).ok).toBe(true);
   });
 
-  it('a daily total for the whole server, reset at midnight UTC', () => {
-    const l = new RateLimiter(100, 3), t = Date.parse('2026-11-04T23:59:00Z');
-    ['a', 'b', 'c'].forEach(x => expect(l.take(x, t).ok).toBe(true));
-    expect(l.take('d', t)).toEqual({ ok: false, scope: 'day', retryAfter: 60 });
-    expect(l.take('d', t + 61_000).ok).toBe(true);
+  it('a daily total for the whole server, reset at midnight UTC', async () => {
+    const u = new Usage(readConfig({ LLM_RATE_PER_DAY: '3' })), t = Date.parse('2026-11-04T23:59:00Z');
+    for (const x of ['a', 'b', 'c']) expect((await take(u, x, t)).ok).toBe(true);
+    expect(await take(u, 'd', t)).toEqual({ ok: false, reason: 'day', retryAfter: 60 });
+    expect((await take(u, 'd', t + 61_000)).ok).toBe(true);
   });
 
   it('a limited request never reaches the provider; other clients still get through', async () => {
