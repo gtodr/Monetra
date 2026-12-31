@@ -63,7 +63,7 @@ export const AttachmentComposer = (() => {
       drafts.delete(tid); message = ''; return true;
     } catch (e) {
       message = e instanceof Error ? e.message : $t('attachments.failed'); failed = true;
-      if (e instanceof CoachApiError && (e.reason === 'free_limit' || e.reason === 'own_key') && await Agent.settings(e.reason)) { message = $t('attachments.keyReady'); failed = false; }
+      if (e instanceof CoachApiError && (e.reason === 'free_limit' || e.reason === 'own_key')) await Agent.settings(e.reason, text);
       return false;
     } finally { busy = false; render(active); }
   }

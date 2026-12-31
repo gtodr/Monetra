@@ -1,8 +1,6 @@
 import { ATTACHMENT_LIMITS, type AttachmentInput, type AttachmentReply } from '../../shared/attachments';
 /* Monetra — the browser's calls to /api/coach */
-import { TURN_HEADER } from '../../shared/own-key';
-import { ownKeyHeaders } from './own-key';
-import type { CoachError, CoachErrorType, CoachMessage, CoachReply, CoachStatus } from '../../shared/coach-api';
+import { TURN_HEADER, type CoachError, type CoachErrorType, type CoachMessage, type CoachReply, type CoachStatus } from '../../shared/coach-api';
 
 export type FailReason = CoachErrorType | 'network' | 'loop';
 
@@ -31,7 +29,7 @@ function accessCode(): string | null {
 }
 const requestHeaders = (turn?: string): Record<string, string> => {
   const c = accessCode();
-  return { ...(c && { [ACCESS_HEADER]: c }), ...ownKeyHeaders(), ...(turn && { [TURN_HEADER]: turn }) };
+  return { ...(c && { [ACCESS_HEADER]: c }), ...(turn && { [TURN_HEADER]: turn }) };
 };
 const OFF: CoachStatus = { enabled: false, model: null, maxToolRounds: 6 };
 

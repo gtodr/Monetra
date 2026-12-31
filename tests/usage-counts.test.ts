@@ -10,7 +10,7 @@ import { readConfig } from '../server/config';
 
 const KV = { KV_REST_API_URL: 'https://redis.example', KV_REST_API_TOKEN: 'redis-token-123' };
 const base = { LLM_API_KEY: 'server-key', LLM_MODEL: 'server-model', LLM_RATE_PER_MIN: '600' };
-const own = { ownKey: 'sk-visitor-123456', ownProvider: 'claude' };
+const own = { ownKey: 'sk-visitor-123456' };
 const hello = JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] });
 const NOON = Date.parse('2026-12-30T12:00:00Z'), MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 const IP = '203.0.113.7';

@@ -1,90 +1,35 @@
-/* Visitors' own API keys and the free questions on the server's key. No network: fetch and the model are faked. */
+/* Visitors' own accounts next to the free questions on the server's key; signing in is in connect.test.ts. No network. */
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleCoach, resetLimits, type CreateMessage } from '../server/coach';
 import { readConfig } from '../server/config';
 import { extractionParams } from '../server/attachments';
 import { metaOf } from '../server/guard';
-import { parseOwnKey } from '../shared/own-key';
 import type { CoachMessage } from '../shared/coach-api';
-import { callCoach, getStatus } from '../src/agent/api';
 import { textOnly, withoutThinking } from '../src/agent/loop';
-import { OwnKeyStore } from '../src/agent/own-key';
+import { connect, returned } from '../src/agent/connect';
 
 const base = { LLM_API_KEY: 'server-key', LLM_MODEL: 'server-model', LLM_BASE_URL: 'https://server.example' };
 const KEY = 'sk-visitor-123456';
-const own = { client: 'a', ownKey: KEY, ownProvider: 'claude' };
+const own = { client: 'a', ownKey: KEY };
 const hello = JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] });
 const message = { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: 'Hello!' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
 const create: CreateMessage = async () => message as unknown as Anthropic.Message;
 
-/** Fake the provider at the network level, so the real SDK client is used */
-function provider(status = 200, body: unknown = message) {
-  const seen: { url: string; headers: Headers; body: { model: string } }[] = [];
-  vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) => {
-    seen.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
-    return Response.json(body, { status });
-  });
-  return seen;
-}
-
 beforeEach(() => { resetLimits(); vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'info').mockImplementation(() => {}); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-describe('own key on the server', () => {
-  it('goes to the chosen provider’s fixed address with its own model, not to the server’s provider', async () => {
-    const seen = provider();
-    expect((await handleCoach('POST', hello, readConfig({ ...base, LLM_THINKING: 'off' }), undefined, own)).status).toBe(200);
-    expect(seen).toHaveLength(1);
-    expect(seen[0].url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/);
-    expect(seen[0].headers.get('authorization')).toBe(`Bearer ${KEY}`);
-    expect(seen[0].body.model).toBe('claude-opus-5-6');
-    expect(seen[0].body).not.toHaveProperty('thinking');
-  });
-
-  it('the next visitor without a key is back on the server’s key', async () => {
-    const seen = provider();
-    await handleCoach('POST', hello, readConfig(base), undefined, own);
-    await handleCoach('POST', hello, readConfig(base), undefined, { client: 'b' });
-    expect(seen[1].url).toMatch(/^https:\/\/server\.example/);
-    expect(seen[1].headers.get('authorization')).toBe('Bearer server-key');
-  });
-
+describe('a connected account on the server', () => {
   it('works when the server has no key or asks for an access code', async () => {
     const locked = readConfig({ ...base, LLM_ACCESS_CODE: 'code' });
     for (const c of [readConfig({}), locked]) {
-      expect((await handleCoach('GET', undefined, c, undefined, own)).body).toEqual({ enabled: true, model: 'claude-opus-5-6', maxToolRounds: 6, replay: null, own: true });
+      expect((await handleCoach('GET', undefined, c, undefined, own)).body).toMatchObject({ enabled: true, own: true });
       expect((await handleCoach('POST', hello, c, create, own)).status).toBe(200);
     }
   });
 
-  it('an unknown provider or malformed key is refused and never falls back to the server’s key', async () => {
-    const seen = provider();
-    for (const meta of [{ ...own, ownProvider: 'https://evil.example' }, { ...own, ownProvider: 'constructor' }, { ...own, ownKey: 'short' }]) {
-      expect(await handleCoach('POST', hello, readConfig(base), undefined, meta)).toMatchObject({ status: 400, body: { error: { type: 'own_key' } } });
-    }
-    expect(seen).toHaveLength(0);
-    expect(parseOwnKey('deepseek', 'has space inside')).toBeNull();
-    expect(parseOwnKey('deepseek', `  ${KEY} `)).toEqual({ provider: 'deepseek', key: KEY });
-  });
-
-  it.each([
-    [401, { error: { type: 'authentication_error', message: `bad ${KEY}` } }, 'own_key'],
-    [402, { error: { message: 'Insufficient Balance' } }, 'own_key'],
-    [400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } }, 'own_key'],
-    [400, { error: { type: 'invalid_request_error', message: `something about ${KEY}` } }, 'bad_request'],
-  ])('provider answers %i: the visitor learns why, and the key appears in neither the reply nor the log', async (status, body, type) => {
-    provider(status, body);
-    const r = await handleCoach('POST', hello, readConfig(base), undefined, own);
-    expect(r.body).toMatchObject({ error: { type } });
-    expect(JSON.stringify(r.body)).not.toContain(KEY);
-    expect(JSON.stringify([vi.mocked(console.warn).mock.calls, vi.mocked(console.info).mock.calls])).not.toContain(KEY);
-  });
-
   it('a recording or replay ignores it', async () => {
-    const seen = provider();
     await handleCoach('GET', undefined, readConfig({ ...base, LLM_REPLAY: 'record' }), undefined, own).then(r => expect(r.body).toMatchObject({ model: 'server-model', replay: 'record' }));
-    expect(seen).toHaveLength(0);
   });
 
   it('files: Claude models are not asked to turn thinking off', () => {
@@ -134,31 +79,39 @@ describe('free questions', () => {
     expect(readConfig({ LLM_FREE_TURNS: '0' }).freeTurns).toBe(0);
   });
 
-  it('both entry points read the same headers', () => {
-    const h = new Headers({ 'x-forwarded-for': '203.0.113.7', 'x-coach-key': KEY, 'x-coach-provider': 'claude', 'x-coach-turn': 't1' });
-    expect(metaOf(h)).toEqual({ client: '203.0.113.7', access: null, turn: 't1', ownKey: KEY, ownProvider: 'claude' });
+  it('a request says who is asking and which question it belongs to', () => {
+    const h = new Headers({ 'x-forwarded-for': '203.0.113.7', 'x-coach-turn': 't1' });
+    expect(metaOf(h)).toEqual({ client: '203.0.113.7', access: null, turn: 't1' });
   });
 });
 
 describe('in the browser', () => {
-  it('keeps the key in sessionStorage only and sends it as headers, never in the body', async () => {
-    const session = new Map<string, string>(), local = vi.fn();
-    const sent: RequestInit[] = [];
+  const page = (href: string) => {
+    const session = new Map<string, string>(), replaced: string[] = [];
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => session.set(k, v), removeItem: (k: string) => session.delete(k) });
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: local });
-    vi.stubGlobal('location', { href: 'https://monetra.example/' });
-    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => { sent.push(init); return Response.json({ enabled: true, content: [] }); });
-    expect(OwnKeyStore.set('claude', 'nope')).toBe(false);
-    expect(OwnKeyStore.set('claude', KEY)).toBe(true);
-    await getStatus();
-    await callCoach([], 't1');
-    expect(sent[0].headers).toEqual({ 'x-coach-key': KEY, 'x-coach-provider': 'claude' });
-    expect(sent[1].headers).toMatchObject({ 'x-coach-key': KEY, 'x-coach-turn': 't1' });
-    expect(String(sent[1].body)).not.toContain(KEY);
-    expect(local).not.toHaveBeenCalled();
-    OwnKeyStore.clear();
-    await getStatus();
-    expect(sent[2].headers).toEqual({});
+    vi.stubGlobal('location', { href, assign: vi.fn() });
+    vi.stubGlobal('history', { state: null, replaceState: (_s: unknown, _t: string, u: URL) => replaced.push(String(u)) });
+    vi.stubGlobal('addEventListener', vi.fn());
+    return { session, replaced };
+  };
+
+  it('leaves for OpenRouter and brings the question back, with the outcome out of the address bar', async () => {
+    const { session, replaced } = page('https://monetra.example/?connect=ok&x=1');
+    vi.stubGlobal('fetch', async () => Response.json({ url: 'https://openrouter.ai/auth?x' }));
+    expect(await connect('Can I buy it?')).toBe(true);
+    expect(location.assign).toHaveBeenCalledWith('https://openrouter.ai/auth?x');
+    expect(returned()).toEqual({ outcome: 'ok', draft: 'Can I buy it?' });
+    expect(replaced).toEqual(['https://monetra.example/?x=1']);
+    expect(session.size).toBe(0);
+  });
+
+  it('stays on the page when connecting can’t start, and an ordinary visit is left alone', async () => {
+    const { replaced } = page('https://monetra.example/?connect=<b>');
+    vi.stubGlobal('fetch', async () => Response.json({}, { status: 503 }));
+    expect(await connect('q')).toBe(false);
+    expect(location.assign).not.toHaveBeenCalled();
+    expect(returned()).toBeNull();
+    expect(replaced).toEqual([]);
   });
 
   const history: CoachMessage[] = [

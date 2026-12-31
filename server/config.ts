@@ -26,6 +26,8 @@ export interface CoachConfig {
   freeSite: number | undefined;
   /** KV_REST_API_URL, KV_REST_API_TOKEN: Redis for the usage counts (server/usage.ts); undefined: counts in memory */
   redis: { url: string; token: string } | undefined;
+  /** Encrypts the visitor's cookie (server/connect.ts): COACH_SECRET, or else LLM_API_KEY; undefined: connecting is off */
+  secret: string | undefined;
 }
 
 import { DEFAULT_RECORDING } from './replay.ts';
@@ -54,8 +56,12 @@ export function readConfig(env: Env): CoachConfig {
     freeTurns: count('LLM_FREE_TURNS'),
     freeSite: count('LLM_FREE_SITE_PER_DAY'),
     redis: url && token ? { url, token } : undefined,
+    secret: v('COACH_SECRET') ?? v('LLM_API_KEY'),
   };
 }
+
+/** A public deployment limits free questions unless it says otherwise; locally there is no limit */
+export const deployedConfig = (env: Env) => readConfig({ LLM_FREE_TURNS: '5', LLM_FREE_SITE_PER_DAY: '100', ...env });
 
 // Playing a recording needs no key: nothing is sent to a provider
 export const isConfigured = (c: CoachConfig) => c.replay === 'replay' || !!(c.apiKey && c.model);

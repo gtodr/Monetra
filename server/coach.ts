@@ -1,6 +1,6 @@
 /* Monetra — /api/coach: validates the conversation, adds the fixed system prompt and tool definitions, and forwards it to the model provider
  * Requests carry only model, max_tokens, system, messages and tools (plus thinking when LLM_THINKING is set), which all three providers accept.
- * The server stores nothing and tools run in the browser (D-05). Framework-independent: called by vite-plugin.ts in development and api/coach.ts when deployed.
+ * The server stores nothing and tools run in the browser (D-05). Framework-independent: called by http.ts.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { ATTACHMENT_LIMITS, type AttachmentInput, type AttachmentReply } from '../shared/attachments.ts';
@@ -13,7 +13,7 @@ import { Player, Recorder, readRecording } from './replay.ts';
 import { RequestError, cleanReply, parseCoachRequest } from './validate.ts';
 import { accessOk } from './guard.ts';
 import { Usage, UsageError } from './usage.ts';
-import { OWN_PROVIDERS, parseOwnKey } from '../shared/own-key.ts';
+import { OPENROUTER } from './connect.ts';
 
 const MAX_TOKENS = 8192;        // answers are short, but some models count thinking here too, so leave room
 const THINKING_BUDGET = 4096;   // used when LLM_THINKING=on; DeepSeek ignores this value
@@ -64,8 +64,8 @@ export function resetReplay() { recorder = null; player = null; }
 
 const fail = (status: number, type: CoachErrorType, message: string): CoachResponse => ({ status, body: { error: { type, message } } });
 
-/** Who is asking (#29): the client address for the limits, the access code, the question's id and the visitor's own key */
-export interface RequestMeta { client?: string; access?: string | null; now?: number; turn?: string | null; ownKey?: string | null; ownProvider?: string | null }
+/** Who is asking (#29): the client address for the limits, the access code, the question's id and the key of the visitor's connected OpenRouter account */
+export interface RequestMeta { client?: string; access?: string | null; now?: number; turn?: string | null; ownKey?: string | null }
 
 // One set of counts per settings for the life of the server instance; with Redis the instance itself remembers nothing
 let usage: { key: string; u: Usage } | null = null;
@@ -79,9 +79,9 @@ export function resetLimits() { usage = null; }
 
 // Specific errors first, then general ones; messages returned to the page never contain the key
 function upstreamError(e: unknown, ownKey?: string): CoachResponse {
-  // The visitor's own key was refused or has no credit (DeepSeek answers 402, Claude 400 with this wording): they can fix it
-  if (ownKey && e instanceof Anthropic.APIError && (e.status === 401 || e.status === 402 || e.status === 403 || /credit balance|insufficient balance/i.test(e.message))) {
-    return fail(502, 'own_key', 'The provider rejected this API key, or its account has no credit');
+  // The visitor's own key was refused or has no credit (OpenRouter answers 401, 402 or 403): they can fix it
+  if (ownKey && e instanceof Anthropic.APIError && (e.status === 401 || e.status === 402 || e.status === 403)) {
+    return fail(502, 'own_key', 'OpenRouter refused this account’s key, or it has no credit left');
   }
   if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return fail(502, 'auth', 'The model provider rejected the API key');
   if (e instanceof Anthropic.RateLimitError) return fail(429, 'rate_limited', 'The model provider is limiting requests; try again shortly');
@@ -95,10 +95,9 @@ function upstreamError(e: unknown, ownKey?: string): CoachResponse {
 
 /** GET says whether a model is configured; POST forwards one turn. Only tests replace create */
 export async function handleCoach(method: string, rawBody: string | undefined, server: CoachConfig, create?: CreateMessage, meta: RequestMeta = {}): Promise<CoachResponse> {
-  // A visitor's own key replaces the server's provider for this request. Recording and replay keep to the server's own
-  const own = meta.ownKey && !server.replay ? parseOwnKey(meta.ownProvider, meta.ownKey) : null;
-  if (meta.ownKey && !server.replay && !own && method === 'POST') return fail(400, 'own_key', 'This doesn’t look like an API key for a supported provider');
-  const c: CoachConfig = own ? { ...server, baseURL: OWN_PROVIDERS[own.provider].baseURL, model: OWN_PROVIDERS[own.provider].model, apiKey: own.key, thinking: undefined } : server;
+  // A connected account replaces the server's provider for this request. Recording and replay keep to the server's own
+  const own = server.replay ? null : meta.ownKey ?? null;
+  const c: CoachConfig = own ? { ...server, ...OPENROUTER, apiKey: own, thinking: undefined } : server;
   const allowed = !!own || accessOk(c.accessCode, meta.access);
   const free = !own && !!meta.client && (c.freeTurns ?? c.freeSite) != null;
   if (method === 'GET') {
@@ -144,8 +143,8 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
 
   if (c.replay === 'replay') return attachment ? fail(503, 'not_configured', 'Attachment analysis needs a live AI model') : playBack(messages, c);
 
-  // #29: count only requests that would reach the provider; a replay costs nothing. Both entry points (api/coach.ts,
-  // vite-plugin.ts) always say who the client is; direct calls without one (tests, evaluation) aren't counted.
+  // #29: count only requests that would reach the provider; a replay costs nothing. The entry point (http.ts)
+  // always says who the client is; direct calls without one (tests, evaluation) aren't counted.
   if (meta.client) {
     // One question: the tool rounds, the last answer, a rewrite with its own tool calls, and up to three attached files
     const taken = await getUsage(c).take(meta.client, { own: !!own, turn: meta.turn, callsPerTurn: c.maxToolRounds + 6 }, meta.now).catch(e => {
@@ -158,7 +157,7 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
       if (!own) return fail(503, 'upstream', 'The AI coach is unavailable right now; the rule-based coach still works');
     } else if ('reason' in taken) {
       console.warn(`[coach] limited (${taken.reason})`);
-      if (taken.reason === 'free_limit') return fail(429, 'free_limit', 'The free AI questions for today are used up. Add your own API key to keep going.');
+      if (taken.reason === 'free_limit') return fail(429, 'free_limit', 'The free AI questions for today are used up. Connect OpenRouter to keep going.');
       return fail(429, 'rate_limited', !('retryAfter' in taken) || taken.reason === 'day'
         ? 'The AI coach has reached today’s limit; the rule-based coach still works'
         : `Too many requests; try again in ${taken.retryAfter} seconds`);
@@ -197,7 +196,7 @@ export async function handleCoach(method: string, rawBody: string | undefined, s
     }
     return { status: 200, body: reply };
   } catch (e) {
-    const r = upstreamError(e, own?.key);
+    const r = upstreamError(e, own ?? undefined);
     const { type, message } = (r.body as CoachError).error;
     // Log the provider's reason too (e.g. an unknown model name); it never contains the key
     console.warn(`[coach] ${c.model} ${Date.now() - t0}ms failed: ${type} — ${message.slice(0, 300)}`);

@@ -1,12 +1,11 @@
-/* Monetra — serves /api/coach from Vite during local development (both npm run dev and npm run preview)
+/* Monetra — serves /api/coach and /api/connect from Vite during local development (both npm run dev and npm run preview)
  * Environment variables are read once at startup: restart the dev server after changing .env.local.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Connect, Plugin } from 'vite';
 import { ATTACHMENT_LIMITS } from '../shared/attachments.ts';
-import { handleCoach } from './coach.ts';
 import { readConfig } from './config.ts';
-import { metaOf } from './guard.ts';
+import { serve } from './http.ts';
 
 // Read the request body; stop past the limit and let handleCoach reject it by size
 function readBody(req: IncomingMessage): Promise<string> {
@@ -26,13 +25,15 @@ export function coachApi(env: Record<string, string>): Plugin {
   const config = readConfig(env);
   const handler: Connect.NextHandleFunction = (req, res: ServerResponse) => {
     (async () => {
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) if (v != null && !k.startsWith(':')) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+      const url = `http://${req.headers.host ?? 'localhost'}${req.originalUrl ?? req.url}`;
       const body = req.method === 'POST' ? await readBody(req) : undefined;
-      const header = (name: string) => { const h = req.headers[name]; return (Array.isArray(h) ? h[0] : h) ?? null; };
-      const meta = metaOf({ get: header }, req.socket.remoteAddress);
-      const r = await handleCoach(req.method ?? 'GET', body, config, undefined, meta);
+      const r = await serve(new Request(url, { method: req.method, headers, body }), config, req.socket.remoteAddress);
       res.statusCode = r.status;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify(r.body));
+      r.headers.forEach((v, k) => { if (k !== 'set-cookie') res.setHeader(k, v); });
+      if (r.headers.getSetCookie().length) res.setHeader('Set-Cookie', r.headers.getSetCookie());
+      res.end(Buffer.from(await r.arrayBuffer()));
     })().catch(err => {
       console.error('[coach]', err);
       res.statusCode = 500;
@@ -42,7 +43,7 @@ export function coachApi(env: Record<string, string>): Plugin {
   return {
     name: 'coach-api',
     configureServer(server) {
-      server.middlewares.use('/api/coach', handler);
+      server.middlewares.use('/api', handler);
       server.config.logger.info(config.replay === 'replay'
         ? `  AI coach: replaying ${config.replayFile} (no model calls)`
         : config.apiKey && config.model
@@ -50,7 +51,7 @@ export function coachApi(env: Record<string, string>): Plugin {
           : '  AI coach: off (set LLM_API_KEY and LLM_MODEL in .env.local)');
     },
     configurePreviewServer(server) {
-      server.middlewares.use('/api/coach', handler);
+      server.middlewares.use('/api', handler);
     },
   };
 }

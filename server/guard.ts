@@ -5,7 +5,7 @@
  * How often is counted in server/usage.ts.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { OWN_KEY_HEADER, OWN_PROVIDER_HEADER, TURN_HEADER } from '../shared/own-key.ts';
+import { TURN_HEADER } from '../shared/coach-api.ts';
 
 export const ACCESS_HEADER = 'x-coach-access';
 
@@ -18,12 +18,9 @@ export function accessOk(code: string | undefined, given: string | null | undefi
   return timingSafeEqual(digest(code), digest(given.trim()));
 }
 
-/** What both entry points read from a request (api/coach.ts, vite-plugin.ts) */
+/** What a request says about who is asking (server/http.ts) */
 export function metaOf(headers: { get(name: string): string | null }, socket?: string | null) {
-  return {
-    client: clientOf(headers, socket), access: headers.get(ACCESS_HEADER), turn: headers.get(TURN_HEADER)?.slice(0, 64) || null,
-    ownKey: headers.get(OWN_KEY_HEADER), ownProvider: headers.get(OWN_PROVIDER_HEADER),
-  };
+  return { client: clientOf(headers, socket), access: headers.get(ACCESS_HEADER), turn: headers.get(TURN_HEADER)?.slice(0, 64) || null };
 }
 
 /** The client address: the first entry of x-forwarded-for (set by Vercel), else x-real-ip, else the socket's */

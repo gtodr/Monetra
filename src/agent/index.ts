@@ -15,8 +15,8 @@ import type { Assumptions, State, Thread } from '../legacy/types';
 import { LIMITS, type CoachStatus, type TextBlock } from '../../shared/coach-api';
 import { isToolName, parseToolInput } from '../../shared/tools';
 import { CoachApiError, callCoach, getStatus } from './api';
-import { openKeyDialog } from './key-dialog';
-import { OwnKeyStore } from './own-key';
+import { disconnect, returned } from './connect';
+import { openSettings } from './settings-dialog';
 import { LoopError, appendUser, runTurn, textOnly, trimHistory, withoutThinking, type Executed, type TurnResult } from './loop';
 import { FinancialDataError } from '../legacy/data-contract';
 import { ToolError, needsInfoResult, runTool, type Card } from './tools';
@@ -46,12 +46,12 @@ export const Agent = (() => {
     return p;
   }
 
-  async function init() {
+  async function refresh() {
     status = await getStatus();
     const pill = document.getElementById('coachPill');
     if (!pill) return;
     if (!status.enabled) {
-      // No model, or the free questions are used up. This also runs after a key is removed, so undo the AI labels
+      // No model, or the free questions are used up. This also runs after disconnecting, so undo the AI labels
       const used = status.free?.left === 0;
       const long = pill.querySelector('.pl-long'), short = pill.querySelector('.pl-short');
       if (long) long.textContent = $t(used ? 'agent.pillUsed' : 'app.protoPill');
@@ -71,19 +71,29 @@ export const Agent = (() => {
 
   const NOTICES = { free_limit: 'noticeFree', own_key: 'noticeRejected' } as const;
   const canFix = (why: string): why is keyof typeof NOTICES => why in NOTICES;
-  /** The settings dialog (the label in the top bar, or opened by itself when a key is needed); true when a new key is ready to use */
-  async function settings(why?: keyof typeof NOTICES): Promise<boolean> {
+  /** The settings dialog: from the label in the top bar, or opened by itself when connecting would help */
+  async function settings(why?: keyof typeof NOTICES, draft = ''): Promise<void> {
     const free = status.free && !status.own ? ` ${$t('agent.key.free', { n: status.free.limit })}` : '';
-    const r = await openKeyDialog({
+    const r = await openSettings({
       about: (document.getElementById('coachPill')?.dataset.tip ?? '') + free,
       notice: why && $t(`agent.key.${NOTICES[why]}`),
-      canUseKey: status.replay !== 'replay',
+      canConnect: status.replay !== 'replay',
+      connected: !!status.own,
+      draft,
     });
+    const off = r === 'disconnect' && await disconnect();
     // Out of free questions: ask the server again too, so later questions go straight to the rule-based coach
-    if (r !== 'closed' || why === 'free_limit') await init();
-    if (r === 'saved') U.toast($t(status.own ? 'agent.key.saved' : 'agent.key.notSaved'));
-    if (r === 'removed') U.toast($t('agent.key.removed'));
-    return r === 'saved' && !!status.own;
+    if (off || why === 'free_limit') await refresh();
+    if (r === 'disconnect') U.toast($t(off ? 'agent.key.disconnected' : 'agent.key.notDisconnected'));
+  }
+
+  async function init() {
+    const back = returned();
+    await refresh();
+    if (!back) return;
+    U.toast($t(`agent.key.${back.outcome === 'ok' && !status.own ? 'failed' : back.outcome}`));
+    const box = document.getElementById('input') as HTMLInputElement | null;
+    if (box && back.draft && !box.value) { box.value = back.draft; box.focus(); }
   }
 
   // First line of each turn: which topic the user is in (the system prompt explains [app] lines)
@@ -187,11 +197,11 @@ export const Agent = (() => {
       // so follow-up questions see it in the history instead of a fresh copy on every turn
       const documents = reports;
       const ctx: TurnCtx = { assume: (t.ctx.aiAssume as Assumptions | undefined) ?? null, snap: structuredClone(Store.s) };
-      for (;;) try {
+      try {
         Store.set(s => { s.threads[tid].typing = true; });
         // Leave room for this turn: at most a dozen or so messages and tens of KB of tool results
-        // The key can change between questions: another provider gets the words of the conversation only
-        const from = OwnKeyStore.get()?.provider ?? 'server', before = t.llm || [];
+        // The provider can change between questions: another one gets the words of the conversation only
+        const from = status.own ? 'openrouter' : 'server', before = t.llm || [];
         const kept = before.length && (t.ctx.llmFrom ?? 'server') !== from ? textOnly(before)
           : status.model?.startsWith('claude') ? withoutThinking(before) : before;
         const history = trimHistory(kept, LIMITS.messages - 16, LIMITS.bodyBytes * 0.6);
@@ -213,8 +223,8 @@ export const Agent = (() => {
         Store.set(s => { s.threads[tid].typing = false; });
         if (!memoryCurrent(ctx.snap) || e instanceof ExpiredMemoryContext) { stoppedForRules(tid, requestedOwner); return true; }
         const why = e instanceof CoachApiError ? e.reason : e instanceof LoopError ? 'loop' : 'upstream';
-        // Something the visitor can fix: offer it once, then answer the same question with their key
-        if (canFix(why) && await settings(why)) { if (memoryCurrent(ctx.snap)) continue; stoppedForRules(tid, requestedOwner); return true; }
+        // Something the visitor can fix: offer it. Connecting leaves the page, and their question waits in the message box
+        if (canFix(why)) await settings(why, text.startsWith('[app]') ? '' : text);
         console.warn('[agent] falling back to the rule-based coach:', e);
         await Coach.post(tid, { role: 'note', text: documents.length ? $t('attachments.agentFailed') : $t('agent.fallback', { why: $t(`agent.why.${why}`) }) });
         return false;
