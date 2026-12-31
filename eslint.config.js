@@ -3,7 +3,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'coverage/', '.claude/'] },
+  { ignores: ['dist/', 'dist-mcp/', 'coverage/', '.claude/'] },
   {
     // JS from the original demo: for now only check undefined variables (missing imports)
     files: ['src/legacy/**/*.js'],

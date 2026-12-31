@@ -11,14 +11,16 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "build:mcp": "vite build --config vite.mcp.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build && npm run build:mcp",
     "eval": "RUN_EVAL=1 vitest run tests/eval/live.test.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^22.20.5",
     "eslint": "^10.13.0",
     "globals": "^17.13.0",
@@ -29,6 +31,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "pdfjs-dist": "^6.5.438",
     "zod": "^4.6.7"
   }

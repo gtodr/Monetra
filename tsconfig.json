@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "shared", "server", "api", "tests", "vite.config.ts"]
+  "include": ["src", "shared", "server", "api", "mcp", "tests", "vite.config.ts", "vite.mcp.config.ts"]
 }
