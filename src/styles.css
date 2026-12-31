@@ -258,6 +258,7 @@ body[data-coach="ai"] .foot-rules { display: none; }
 .chip:disabled { opacity: .5; cursor: default; }
 .chip.chosen { opacity: 1; background: var(--sunk); border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .composer { flex: none; padding: 4px 24px 12px; background: var(--surface); }
+.free-used { margin: 0; padding: 4px 2px 8px; font-size: var(--fs-sm); color: var(--ink-2); }
 .suggest { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px; scrollbar-width: none; }
 .suggest:empty { display: none; }
 .sug { border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-pill); padding: 4px 12px; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; }

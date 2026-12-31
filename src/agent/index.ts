@@ -48,16 +48,18 @@ export const Agent = (() => {
 
   async function refresh() {
     status = await getStatus();
+    const used = !status.enabled && status.free?.left === 0;
+    const notice = document.getElementById('freeUsed');
+    if (notice) notice.hidden = !used;
     const pill = document.getElementById('coachPill');
     if (!pill) return;
     if (!status.enabled) {
       // No model, or the free questions are used up. This also runs after disconnecting, so undo the AI labels
-      const used = status.free?.left === 0;
       const long = pill.querySelector('.pl-long'), short = pill.querySelector('.pl-short');
       if (long) long.textContent = $t(used ? 'agent.pillUsed' : 'app.protoPill');
       if (short) short.textContent = $t(used ? 'agent.pillUsedShort' : 'app.protoPillShort');
       delete document.body.dataset.coach;
-      pill.dataset.tip = $t('app.protoTip');
+      pill.dataset.tip = $t(used ? 'agent.key.noticeFree' : 'app.protoTip');
     } else {
       // #16: a recorded run is labelled as one, so nobody mistakes it for a live model
       const replay = status.replay === 'replay';

@@ -1571,8 +1571,9 @@ export const en = (() => {
       pill: 'Fictional data · AI coach · Not investment advice',
       pillShort: 'Demo · AI',
       pillTip: p => `What you type goes to a language model (${p.model}). It reads and runs the app’s calculator through tools, and every amount in its replies is checked against the calculator before you see it. Buttons and cards follow fixed rules. No bank or CRA connection.`,
-      pillUsed: 'Fictional data · Rule-based coach · Connect OpenRouter for AI',
-      pillUsedShort: 'Connect AI',
+      pillUsed: 'Free AI used up · Connect',
+      pillUsedShort: 'Connect AI',   // longer text covers the logo on phones; #freeUsed gives the reason
+      freeUsed: 'Today’s free AI questions are used up, so the rule-based coach is answering.',
       // The visitor's own OpenRouter account (src/agent/settings-dialog.ts)
       key: {
         title: 'AI coach settings', connect: 'Connect OpenRouter', reconnect: 'Connect again', disconnect: 'Disconnect', close: 'Close', rules: 'Use the rule-based coach',

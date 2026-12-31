@@ -32,6 +32,38 @@ describe('mode hint', () => {
   });
 });
 
+describe('free questions used up', () => {
+  const open = async (status: object) => {
+    const long = { textContent: '' }, short = { textContent: '' }, notice = { hidden: true };
+    const pill = { dataset: {} as Record<string, string>, querySelector: (q: string) => (q === '.pl-long' ? long : short) };
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'coachPill' ? pill : id === 'freeUsed' ? notice : null), body: { dataset: {} } });
+    vi.stubGlobal('fetch', async () => Response.json({ model: 'fake', maxToolRounds: 6, ...status }));
+    await Agent.init();
+    return { long, short, notice, tip: pill.dataset.tip };
+  };
+
+  it('a page opened with none left says why the rule-based coach is on, next to the message box', async () => {
+    const o = await open({ enabled: false, free: { limit: 5, left: 0 } });
+    expect(o.notice.hidden).toBe(false);
+    expect(o.long.textContent).toBe('Free AI used up · Connect');
+    expect(o.short.textContent).toBe('Connect AI');
+    expect(o.tip).toBe($t('agent.key.noticeFree'));
+  });
+
+  it('says nothing when questions are left, an account is connected or no model is set up', async () => {
+    for (const status of [{ enabled: true, free: { limit: 5, left: 3 } }, { enabled: true, own: true }, { enabled: false }]) {
+      expect((await open(status)).notice.hidden).toBe(true);
+    }
+  });
+
+  it('the notice is in the composer, hidden at first, and opens the coach settings', () => {
+    const composer = html.slice(html.indexOf('class="composer"'), html.indexOf('id="composer"'));
+    expect(composer).toMatch(/id="freeUsed"[^>]* hidden/);
+    expect(composer).toMatch(/<button type="button"[^>]*data-action="coach-settings"/);
+    expect($t('agent.freeUsed')).toContain('used up');
+  });
+});
+
 describe('panel footer', () => {
   it('carries both texts; the stylesheet shows the one for the coach that is on', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
