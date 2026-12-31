@@ -47,6 +47,7 @@ shared/         tool definitions and the /api/coach format
 server/         coach.ts, prompt.ts, validate.ts, config.ts, guard.ts (access code, rate limit),
                 replay.ts (record and replay), vite-plugin.ts (dev server)
 api/coach.ts    deployment entry (Vercel Functions)
+mcp/            server.ts, stdio.ts: read-only tools for external agents (2.9)
 tests/          engine, tools, tool loop, server and UI flows; no real model calls
 ```
 
@@ -78,7 +79,7 @@ tests/          engine, tools, tool loop, server and UI flows; no real model cal
 | `app_help` | Looks up how the app itself works. Contains no amounts, so it can't back up a number in an answer | auto |
 | `get_asset_analysis` | Read-only net worth, data gaps and money set aside for goals (2.8) | auto |
 
-Definitions exist once, in `shared/tools.ts`; a missing handler fails the typecheck. Invalid arguments come back as a readable error so the model can correct itself. Propose-level tools don't write either: they post a card, and the user's tap is the write. Tests run the tools on a frozen state. Names, schemas and the read-only flag map directly to MCP (3.13).
+Definitions exist once, in `shared/tools.ts`; a missing handler fails the typecheck. Invalid arguments come back as a readable error so the model can correct itself. Propose-level tools don't write either: they post a card, and the user's tap is the write. Tests run the tools on a frozen state. Five of them are also exposed over MCP (2.9).
 
 ### 2.6 Provider differences
 
@@ -106,6 +107,16 @@ Requests carry only `model`, `max_tokens`, `system`, `messages` and `tools`. For
 `src/legacy/assets.ts` holds savings, investment accounts, holdings, physical assets and loan principal the user entered, in `profile.assetBook`. Chequing, emergency, education and retirement balances keep a single source in the profile. Investment accounts count either a total balance or holdings plus cash, never both; foreign currency uses a dated rate the user gives; loans count at outstanding principal. Unknown principal and valuation dates stay unknown.
 
 Extra accounts can be earmarked for the emergency fund, education, retirement or purchases, up to the user's share. The emergency and purchase funds require money marked as available now, and physical assets never enter cash flow. Earmarks don't move money. `asset-analysis.ts` gives the read-only result; saving an update asks the AI coach for a summary when a model is on. There is no bank connection, live pricing or interest accrual.
+
+### 2.9 MCP server
+
+`mcp/` exposes five read-only tools to external agents over stdio: `get_financial_snapshot`, `list_purchases`, `compare_purchase_options`, `preview_change` and `get_asset_analysis`. It uses the same definitions, handlers and engine as the coach, so both give the same numbers. `MCP_TOOL_NAMES` in `shared/tools.ts` is the list; the other tools need the page (cards, topics, buttons, app help) and are not registered.
+
+- **Data:** the fictional sample household, a fresh copy per call. The app's state is in the browser's localStorage, which a local process can't read (D-28).
+- **Statelessness:** nothing carries over between calls, so priorities go into each `compare_purchase_options` call and combined changes into one `preview_change` call.
+- **What isn't enforced:** the number check (D-17) runs in the app's own loop. An external agent is only told, in the server's instructions, to quote the tools' numbers.
+
+`npm run build:mcp` bundles it into `dist-mcp/monetra-mcp.js`, which plain Node runs. Setup is in the README.
 
 ## 3. Target
 
@@ -186,7 +197,7 @@ The server logs one line per model call: model, duration, tokens, stop reason, t
 
 ### 3.13 External interfaces
 
-An MCP server exposing the read-only tools is to be explored; tool definitions are already compatible.
+The local MCP server (2.9) covers the sample household. Serving a user's own data needs server storage, sign-in and per-user authorization first, then a remote (HTTP) MCP endpoint.
 
 ## 4. Risks
 

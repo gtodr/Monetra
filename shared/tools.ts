@@ -2,7 +2,7 @@
  * The only copy: the server sends them to the model, the frontend runs them by name (src/agent/tools.ts).
  * Inputs are written in zod; one definition gives the JSON schema for the model, the handler types and the runtime validation.
  * Levels (technical contract §3): auto reads and calculates; propose only posts a confirmation card, and nothing is written until the user taps it.
- * So none of these tools write data (readOnly). Names, JSON schemas and the read-only flag map directly to MCP's tool format (ARCHITECTURE 3.13).
+ * So none of these tools write data (readOnly). The MCP server exposes five of them (MCP_TOOL_NAMES below, ARCHITECTURE 2.9).
  * Changes to this file need a second reviewer (CODEOWNERS).
  */
 import { z } from 'zod';
@@ -173,13 +173,30 @@ export function modelTools(): { name: ToolName; description: string; input_schem
   return TOOL_NAMES.map(name => ({ name, description: TOOLS[name].description, input_schema: jsonSchema(TOOLS[name].input) }));
 }
 
-/** MCP tool format. A future MCP server would expose the read-only tools that don't depend on the UI */
+/* Tools the MCP server exposes (mcp/server.ts): the ones that only read and calculate, and don't need the page.
+ * The others post cards, open topics, offer buttons or explain the app's UI, which an external agent can't use.
+ * Descriptions that mention the page are replaced here; the rest are shared with the coach.
+ */
+export const MCP_TOOL_NAMES = ['get_financial_snapshot', 'list_purchases', 'compare_purchase_options', 'preview_change', 'get_asset_analysis'] as const satisfies readonly ToolName[];
+export type McpToolName = (typeof MCP_TOOL_NAMES)[number];
+
+const MCP_DESCRIPTIONS: Partial<Record<McpToolName, string>> = {
+  compare_purchase_options: 'Compare ways to fit the planned purchases into the budget. A = everything on time with the original '
+    + 'budget; B = postpone some purchases; C = buy the cheaper option; D = save a little less into the emergency fund for a few '
+    + 'months. Returns each option’s schedule, shortfall, pros, cons and the recommended option. If the user hasn’t said which '
+    + 'purchase matters most, ask first.',
+  preview_change: 'Try up to 5 changes on a copy of the plan and return the impact: cash flow, emergency fund and the purchase '
+    + 'options before and after. Nothing is saved, and changes don’t carry over to later calls: pass every change you want to '
+    + 'see together in one call.',
+};
+
+/** MCP tool format, for the tools the MCP server exposes */
 export function mcpTools() {
-  return TOOL_NAMES.map(name => ({
+  return MCP_TOOL_NAMES.map(name => ({
     name,
-    description: TOOLS[name].description,
+    description: MCP_DESCRIPTIONS[name] ?? TOOLS[name].description,
     inputSchema: jsonSchema(TOOLS[name].input),
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }));
 }
 
