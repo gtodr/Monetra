@@ -1,6 +1,7 @@
 /* Monetra — serves /api/coach and /api/connect from Vite during local development (both npm run dev and npm run preview)
  * Environment variables are read once at startup: restart the dev server after changing .env.local.
  */
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Connect, Plugin } from 'vite';
 import { ATTACHMENT_LIMITS } from '../shared/attachments.ts';
@@ -19,6 +20,12 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on('end', () => resolve(size > ATTACHMENT_LIMITS.bodyBytes ? 'x'.repeat(ATTACHMENT_LIMITS.bodyBytes + 1) : Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+/** The headers Vercel adds when deployed. The preview server sends them too, so the policy is tried on the real build;
+ * the dev server doesn't, since Vite injects inline styles there */
+export function securityHeaders(): { key: string; value: string }[] {
+  return JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')).headers[0].headers;
 }
 
 export function coachApi(env: Record<string, string>): Plugin {
@@ -51,6 +58,8 @@ export function coachApi(env: Record<string, string>): Plugin {
           : '  AI coach: off (set LLM_API_KEY and LLM_MODEL in .env.local)');
     },
     configurePreviewServer(server) {
+      const headers = securityHeaders();
+      server.middlewares.use((_req, res, next) => { for (const h of headers) res.setHeader(h.key, h.value); next(); });
       server.middlewares.use('/api', handler);
     },
   };
